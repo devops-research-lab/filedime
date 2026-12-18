@@ -1,47 +1,32 @@
 name: Release
 on:
-  push:
-    branches:
-      - '*'
-      # - 'v*'
-
+  push: null
 jobs:
   create-release:
     permissions:
       contents: write
-    runs-on: ubuntu-20.04
+    runs-on: ubuntu-22.04
     outputs:
       release_id: ${{ steps.create-release.outputs.result }}
-
     steps:
-      - uses: actions/checkout@v4
-      - name: setup node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-      - name: get version
-        run: echo "PACKAGE_VERSION=$(node -p "require('./package.json').version")" >> $GITHUB_ENV
-      - name: create release
-        id: create-release
-        uses: actions/github-script@v6
-        with:
-          script: |
-            const currentDate = new Date();
-            let isoDate = currentDate.toISOString(); // "2023-08-27T12:34:56.789Z"
-            let tagDate = isoDate.substring(0, 10); // "2023-08-27"
-            let tagTime = isoDate.substring(11, 19).replace(/:/g, ''); // "123456"
-            let githubTag = `${tagDate}-${tagTime}`; 
-            const { data } = await github.rest.repos.createRelease({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              tag_name: githubTag,
-              name: `Filedime v${process.env.PACKAGE_VERSION}`,
-              body: 'Checkout commit for detailed changelog on what has changed.',
-              draft: true,
-              prerelease: false
-            })
-            return data.id
-
+    - uses: actions/checkout@v4
+    - name: setup node
+      uses: actions/setup-node@v4
+      with:
+        node-version: 20
+    - name: get version
+      run: echo "PACKAGE_VERSION=$(node -p "require('./package.json').version")" >> $GITHUB_ENV
+    - name: create release
+      id: create-release
+      uses: actions/github-script@v6
+      with:
+        script: "const currentDate = new Date();\nlet isoDate = currentDate.toISOString(); // \"2023-08-27T12:34:56.789Z\"\
+          \nlet tagDate = isoDate.substring(0, 10); // \"2023-08-27\"\nlet tagTime = isoDate.substring(11,\
+          \ 19).replace(/:/g, ''); // \"123456\"\nlet githubTag = `${tagDate}-${tagTime}`; \nconst { data\
+          \ } = await github.rest.repos.createRelease({\n  owner: context.repo.owner,\n  repo: context.repo.repo,\n\
+          \  tag_name: githubTag,\n  name: `Filedime v${process.env.PACKAGE_VERSION}`,\n  body: 'Checkout\
+          \ commit for detailed changelog on what has changed.',\n  draft: true,\n  prerelease: false\n\
+          })\nreturn data.id\n"
   build-tauri:
     needs: create-release
     permissions:
@@ -50,155 +35,72 @@ jobs:
       fail-fast: false
       matrix:
         settings:
-          # - host: macos-latest
-          #   target: x86_64-apple-darwin
-          #   os: darwin
-          #   arch: amd64
-          # - host: macos-latest
-          #   target: aarch64-apple-darwin
-          #   os: darwin
-          #   arch: arm64
-          # - host: windows-latest
-          #   target: x86_64-pc-windows-msvc
-          #   arch: amd64
-          - host: windows-latest
-            target: aarch64-pc-windows-msvc
-            arch: arm64
-          # - host: ubuntu-latest
-          #   target: x86_64-unknown-linux-gnu
-          #   os: linux
-          #   arch: amd64
-          - host: ubuntu-latest
-            target: aarch64-unknown-linux-gnu
-            os: linux
-            arch: arm64
-          - host: ubuntu-latest
-            target: x86_64-unknown-linux-musl
-            os: linux
-            arch: x86_64
-          - host: ubuntu-latest
-            target: aarch64-unknown-linux-musl
-            os: linux
-            arch: arm64
-          
-          # - host: ubuntu-latest
-          #   target: aarch64-unknown-linux-gnu
-          #   os: linux
-          #   arch: arm64
-
+        - host: windows-latest
+          target: aarch64-pc-windows-msvc
+          arch: arm64
+        - host: ubuntu-22.04
+          target: aarch64-unknown-linux-gnu
+          os: linux
+          arch: arm64
+        - host: ubuntu-22.04
+          target: x86_64-unknown-linux-musl
+          os: linux
+          arch: x86_64
+        - host: ubuntu-22.04
+          target: aarch64-unknown-linux-musl
+          os: linux
+          arch: arm64
     name: ${{ matrix.settings.target }}
     runs-on: ${{ matrix.settings.host }}
-    
     steps:
-      - uses: actions/checkout@v4
-      - name: setup node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-      - name: Rust setup
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.settings.target }}
+    - uses: actions/checkout@v4
+    - name: setup node
+      uses: actions/setup-node@v4
+      with:
+        node-version: 20
+    - name: Rust setup
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: ${{ matrix.settings.target }}
+    - name: Rust cache
+      uses: swatinem/rust-cache@v2
+      with:
+        workspaces: ./desktop/src-tauri -> target
+    - name: install dependencies (ubuntu only)
+      if: contains(matrix.settings.host, 'ubuntu')
+      run: 'sudo apt-get update
 
-      - name: Rust cache
-        uses: swatinem/rust-cache@v2
-        with:
-          workspaces: "./desktop/src-tauri -> target"
+        sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.0-dev libappindicator3-dev librsvg2-dev patchelf
 
-      # - name: Uninstall Homebrew
-      #   run: |
-      #     NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/uninstall.sh)"
+        echo "configure PKG_CONFIG_PATH and PKG_CONFIG_SYSROOT_DIR for x86 target of tauri"
 
-      - name: install dependencies (ubuntu only)
-        if: contains(matrix.settings.host, 'ubuntu')
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.0-dev libappindicator3-dev librsvg2-dev patchelf
-          echo "configure PKG_CONFIG_PATH and PKG_CONFIG_SYSROOT_DIR for x86 target of tauri"
-          export PKG_CONFIG_PATH=/usr/lib/x86_64-linux-gnu/pkgconfig/:$PKG_CONFIG_PATH
-          export PKG_CONFIG_SYSROOT_DIR=/
-      - name: install frontend dependencies
-        run: yarn install # change this to npm or pnpm depending on which one you use
-      - uses: tauri-apps/tauri-action@dev
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          args: "--target ${{ matrix.settings.target }}"
-          # tagName: ${{ env.TAG }} 
-          # the action automatically replaces \_\_VERSION\_\_ with the app version
-          releaseName: 'App v__VERSION__'
-          # releaseBody: 'See the assets to download this version and install.'
-          releaseDraft: true
-          # prerelease: false
-          # releaseId: ${{ needs.create-release.outputs.release_id }}
+        export PKG_CONFIG_PATH=/usr/lib/x86_64-linux-gnu/pkgconfig/:$PKG_CONFIG_PATH
 
-  # publish-release:
-  #   permissions:
-  #     contents: write
-  #   runs-on: ubuntu-20.04
-  #   needs: [create-release, build-tauri]
+        export PKG_CONFIG_SYSROOT_DIR=/
 
-  #   steps:
-  #     - name: publish release
-  #       id: publish-release
-  #       uses: actions/github-script@v6
-  #       env:
-  #         release_id: ${{ needs.create-release.outputs.release_id }}
-  #       with:
-  #         script: |
-  #           github.rest.repos.updateRelease({
-  #             owner: context.repo.owner,
-  #             repo: context.repo.repo,
-  #             release_id: process.env.release_id,
-  #             draft: true,
-  #             prerelease: false
-  #           })
-    release-arm:
-      runs-on: ubuntu-latest
-      permissions:
-        contents: write
-      steps:
-        - uses: actions/checkout@v3
-        - uses: pguyot/arm-runner-action@v2.5.2
-          with:
-            base_image: https://dietpi.com/downloads/images/DietPi_RPi-ARMv8-Bullseye.7z
-            cpu: cortex-a53
-            bind_mount_repository: true
-            image_additional_mb: 10240
-            optimize_image: false
-            commands: |
-              # Rust complains (rightly) that $HOME doesn't match eid home
-              export HOME=/root
-              # Workaround to CI worker being stuck on Updating crates.io index
-              export CARGO_REGISTRIES_CRATES_IO_PROTOCOL=sparse
-              # Install setup prerequisites
-              apt update -y --allow-releaseinfo-change
-              apt upgrade -y
-              apt autoremove -y
-              apt install -y curl file
-              curl https://sh.rustup.rs -sSf | sh -s -- -y
-              . "$HOME/.cargo/env"
-              curl -fsSL https://deb.nodesource.com/setup_lts.x | sudo -E bash
-              # Install framework specific packages
-              apt-get install -y nodejs
-              npm install --global yarn
-              yarn add next@latest react@latest react-dom@latest eslint-config-next@latest
-              # Install build tools and tauri-cli requirements
-              apt install -y libwebkit2gtk-4.0-dev build-essential wget libssl-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev
-              
-              cargo install tauri-cli
-              # Install frontend dependencies
-              yarn 
-              # Build the application
-              cargo tauri build --verbose
-        - name: Upload deb bundle
-          uses: actions/upload-artifact@v3
-          with:
-            name: Debian Bundle
-            path: /filedime/src-tauri/target/release/bundle/deb/*.deb
-        - name: Upload appimage bundle
-          uses: actions/upload-artifact@v3
-          with:
-            name: Appimage Bundle
-            path: /filedime/src-tauri/target/release/bundle/appimage/*.AppImage
-
+        '
+    - name: install frontend dependencies
+      run: yarn install
+    - uses: tauri-apps/tauri-action@dev
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      with:
+        args: --target ${{ matrix.settings.target }}
+        releaseName: App v__VERSION__
+        releaseId: ${{ needs.create-release.outputs.release_id }}
+  publish-release:
+    permissions:
+      contents: write
+    runs-on: ubuntu-22.04
+    needs:
+    - create-release
+    - build-tauri
+    steps:
+    - name: publish release
+      id: publish-release
+      uses: actions/github-script@v6
+      env:
+        release_id: ${{ needs.create-release.outputs.release_id }}
+      with:
+        script: "github.rest.repos.updateRelease({\n  owner: context.repo.owner,\n  repo: context.repo.repo,\n\
+          \  release_id: process.env.release_id,\n  draft: true,\n  prerelease: false\n})\n"
